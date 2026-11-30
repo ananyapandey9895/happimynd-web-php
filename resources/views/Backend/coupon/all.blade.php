@@ -61,6 +61,7 @@
                             <td>{{$coupon->getStatus()}}</td>
                             <td>
                               <a href="{{ route('admin.coupon.edit', ['id' => $coupon->id]) }}" class="btn btn-info btn-xs"><i class="fa fa-pencil"></i> Edit </a>
+                              <a href="{{ route('admin.coupon.email', ['id' => $coupon->id]) }}" class="btn btn-primary btn-xs"><i class="fa fa-envelope"></i> Email </a>
                               <a href="#" class="btn btn-danger btn-xs" onclick="deleteCoupon('{{ route('admin.coupon.delete', ['id' => $coupon->id]) }}')"><i class="fa fa-trash-o"></i> Delete </a>
                             </td>
                           </tr>

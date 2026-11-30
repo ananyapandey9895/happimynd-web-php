@@ -3,12 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\CouponSaveRequest;
+use App\Jobs\CouponEmailJob;
 use App\Models\Coupon;
 use App\Models\CouponPlan;
 use App\Models\CouponReceipt;
 use App\Models\Plan;
 use App\Models\Setting;
+use App\Services\CouponEmailService;
 use App\Services\CouponService;
+use App\Services\FileService;
+use App\Services\SendGridMailService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -57,6 +61,64 @@ class CouponController extends Controller
             }
             return $response;
         }
+    }
+
+    // Email a coupon to a list of people (Excel/CSV), like HappiMynd codes in Generate Codes.
+    // Emails go out through the SendGrid API (see SendGridMailService).
+    public function showCouponEmailForm($id)
+    {
+        $coupon = Coupon::findOrFail($id);
+        return view('Backend.coupon.email')
+            ->with('coupon', $coupon)
+            ->with('sendGridConfigured', SendGridMailService::isConfigured())
+            ->with('defaultSubject', old('email_subject', CouponEmailService::DEFAULT_SUBJECT))
+            ->with('defaultBody', old('email_body', CouponEmailService::DEFAULT_BODY))
+            ->with('placeholders', CouponEmailService::PLACEHOLDERS);
+    }
+
+    public function sendCouponEmail(Request $request, $id, CouponEmailService $couponEmails)
+    {
+        $coupon = Coupon::findOrFail($id);
+
+        $request->validate([
+            'email_file'    => 'required|file|mimes:csv,txt,xlsx',
+            'pdf_file'      => 'nullable|file|mimes:pdf|max:10240',
+            'email_subject' => 'required|string|max:255',
+            'email_body'    => 'required|string',
+        ], [
+            'email_file.required' => 'Please upload the Excel/CSV file with the email addresses.',
+        ]);
+
+        if (!SendGridMailService::isConfigured()) {
+            return back()->withInput()->with('error', 'SendGrid is not set up: add SENDGRID_API_KEY and MAIL_FROM_ADDRESS to .env.');
+        }
+        if (!$coupon->status) {
+            return back()->withInput()->with('error', 'This coupon is In-Active. Activate it before emailing it to users.');
+        }
+        if ($coupon->expired_at && $coupon->expired_at->isPast()) {
+            return back()->withInput()->with('error', 'This coupon expired on ' . $coupon->expired_at->format('d M Y') . '. Extend it before emailing it to users.');
+        }
+
+        try {
+            $result = $couponEmails->readRecipients($request->file('email_file'));
+        } catch (\Throwable $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
+        if (empty($result['recipients'])) {
+            return back()->withInput()->with('error', 'No valid email addresses were found in the file.');
+        }
+
+        $attachmentPath = $request->file('pdf_file') ? (new FileService())->getFilePath($request->file('pdf_file')) : null;
+
+        foreach (array_chunk($result['recipients'], CouponEmailJob::BATCH_SIZE) as $batch) {
+            dispatch(new CouponEmailJob($coupon->id, $batch, $request->input('email_subject'), $request->input('email_body'), $attachmentPath));
+        }
+
+        $message = 'Coupon ' . $coupon->code . ' is being emailed to ' . count($result['recipients']) . ' recipient(s).';
+        if ($result['skipped']) {
+            $message .= ' ' . $result['skipped'] . ' row(s) were skipped (invalid or duplicate email).';
+        }
+        return redirect()->route('admin.coupon.email', ['id' => $coupon->id])->with('success', $message);
     }
 
     public function showCoupons(Request $request)
@@ -129,7 +191,7 @@ class CouponController extends Controller
                 $active_plan->coupon_id = $coupon->id;
                 $active_plan->save();
             }
-            return redirect()->back()->with('success', 'Coupon created Successfully to view <a href="' . route('admin.coupon.show') . '"> click here</a>');
+            return redirect()->back()->with('success', 'Coupon created Successfully to view <a href="' . route('admin.coupon.show') . '"> click here</a>. To email it to users <a href="' . route('admin.coupon.email', ['id' => $coupon->id]) . '">click here</a>');
         } else {
             return redirect()->back()->with('error', 'unable to create');
         }

@@ -710,6 +710,8 @@ Route::prefix('admin')->name('admin.')->middleware(['jwt.verify:admin'])->group(
         Route::get('add', [CouponController::class, 'showCouponsForm'])->name('add');
         Route::post('', [CouponController::class, 'storeCoupons'])->name('post-store');
         Route::get('{id}/edit', [CouponController::class, 'editCoupons'])->name('edit');
+        Route::get('{id}/email', [CouponController::class, 'showCouponEmailForm'])->name('email');
+        Route::post('{id}/email', [CouponController::class, 'sendCouponEmail'])->name('email.send');
         Route::post('{id}', [CouponController::class, 'updateCoupons'])->name('update');
         Route::get('user', [CouponController::class, 'viewCouponUser'])->name('coupon-user');
     });
