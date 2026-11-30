@@ -29,6 +29,7 @@ use App\Models\ServiceType;
 use App\Models\DurationType;
 use App\Models\DynamicBundlePlan;
 use App\Models\HappibuddyMonthlyReport;
+use App\Models\HappibuddyReportRequest;
 
 
 use Illuminate\Support\Str;
@@ -2617,8 +2618,108 @@ class AdminController extends Controller
 
 
     public function monthlyReportOfBuddyUser(Request $request , $user_id){
-        $list = HappibuddyMonthlyReport::where('user_id' , $user_id)->get();
-        return view('happibuddy/users_monthly_report')->with('list' , $list);
+        $user = User::find($user_id);
+        $list = HappibuddyMonthlyReport::where('user_id' , $user_id)
+            ->with('psychologist:id,first_name,last_name')
+            ->orderBy('id' , 'desc')
+            ->get();
+        $requests = HappibuddyReportRequest::where('user_id' , $user_id)
+            ->with(['psychologist:id,first_name,last_name', 'requestedByAdmin:id,first_name,last_name'])
+            ->orderBy('id' , 'desc')
+            ->get();
+        return view('happibuddy/users_monthly_report')
+            ->with('list' , $list)
+            ->with('requests' , $requests)
+            ->with('user' , $user)
+            ->with('user_id' , $user_id);
+    }
+
+
+    // Admin asks the user's psychologist to write and submit a monthly report.
+    // The psychologist submits it from the app (usersBuddyReportPsy), which closes the request.
+    public function requestMonthlyReportOfBuddyUser(Request $request , $user_id){
+        $user = User::findOrFail($user_id);
+
+        // Psychologists this user has been assigned to on HappiBUDDY, most recent (current) first.
+        $psychologists = GroupChat::where('user_id' , $user_id)
+            ->orderBy('id' , 'desc')
+            ->with('psychologist')
+            ->get()
+            ->pluck('psychologist')
+            ->filter()
+            ->unique('id')
+            ->values();
+
+        if($psychologists->isEmpty()){
+            return redirect('admin/monthly-report-of-buddy-user/'.$user_id)->with('error' , 'No psychologist is assigned to this user on HappiBUDDY.');
+        }
+
+        if($request->isMethod('GET')){
+            return view('happibuddy/request_monthly_report')
+                ->with('user' , $user)
+                ->with('psychologists' , $psychologists)
+                ->with('current_psychologist_id' , $psychologists->first()->id);
+        }
+
+        $request->validate([
+            'psychologist_id' => 'required|in:'.$psychologists->pluck('id')->implode(','),
+            'note'            => 'nullable|string|max:1000',
+        ], [
+            'psychologist_id.required' => 'Please select a psychologist.',
+            'psychologist_id.in'       => 'Please select a psychologist assigned to this user.',
+        ]);
+
+        $admin = auth('admin')->user();
+
+        $reportRequest = HappibuddyReportRequest::create([
+            'user_id'               => $user->id,
+            'psychologist_id'       => $request->psychologist_id,
+            'requested_by_admin_id' => $admin->id,
+            'note'                  => $request->note,
+        ]);
+
+        $psychologist = $psychologists->firstWhere('id' , (int) $request->psychologist_id);
+        $notified = $this->notifyPsychologistOfBuddyReportRequest($psychologist , $user , $admin , $reportRequest);
+
+        $psyName = trim($psychologist->first_name.' '.$psychologist->last_name);
+        if($notified){
+            return redirect('admin/monthly-report-of-buddy-user/'.$user_id)
+                ->with('success' , $psyName.' has been asked to write and submit the monthly report.');
+        }
+        return redirect('admin/monthly-report-of-buddy-user/'.$user_id)
+            ->with('error' , 'Request saved, but '.$psyName.' could not be notified (no device token or email, or sending failed).');
+    }
+
+
+    // Push + email to the psychologist naming the user and the admin who requested the report.
+    // Failures are logged and never undo the saved request.
+    private function notifyPsychologistOfBuddyReportRequest($psychologist , $user , $admin , $reportRequest){
+        $userName  = $user->username ?: ('User #'.$user->id);
+        $adminName = trim(($admin->first_name ?? '').' '.($admin->last_name ?? '')) ?: 'HappiMynd Admin';
+        $sent = false;
+
+        if(!empty($psychologist->device_token)){
+            try {
+                dispatch(new \App\Jobs\NotificationForSinglePsy(
+                    $psychologist->device_token,
+                    $adminName.' has requested the HappiBUDDY monthly report for '.$userName.'. Please write and submit it.'
+                ));
+                $sent = true;
+            } catch (\Throwable $e) {
+                Log::error('HappiBUDDY report request push failed for psychologist '.$psychologist->id.': '.$e->getMessage());
+            }
+        }
+
+        if(!empty($psychologist->email)){
+            try {
+                \Mail::to($psychologist->email)->send(new \App\Mail\HappiBuddyReportRequestMail($psychologist , $userName , $adminName , $reportRequest));
+                $sent = true;
+            } catch (\Throwable $e) {
+                Log::error('HappiBUDDY report request email failed for psychologist '.$psychologist->id.': '.$e->getMessage());
+            }
+        }
+
+        return $sent;
     }
 
 

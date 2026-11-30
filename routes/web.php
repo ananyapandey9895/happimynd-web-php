@@ -265,6 +265,7 @@ Route::prefix('admin')->name('admin.')->middleware(['jwt.verify:admin'])->group(
     Route::get('/change-buddy-psy/{user_id}', [AdminController::class, 'changeBuddyPsy']);
 
     Route::get('/monthly-report-of-buddy-user/{user_id}', [AdminController::class, 'monthlyReportOfBuddyUser']);
+    Route::match(['GET' , 'POST'], '/monthly-report-of-buddy-user/{user_id}/request', [AdminController::class, 'requestMonthlyReportOfBuddyUser'])->name('requestMonthlyReportOfBuddyUser');
 
 
     Route::get('/action-switch-buddy-psy/{user_id}/{psy_id}', [AdminController::class, 'actionSwitchBuddyPsy']);

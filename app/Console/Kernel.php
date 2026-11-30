@@ -29,6 +29,11 @@ class Kernel extends ConsoleKernel
         // $schedule->command('inspire')->hourly();
         $schedule->command('notification:cron')
                  ->everyMinute();
+
+        // 26-week HappiLIFE retake reminder (SMS + push) for users with a phone number
+        $schedule->command('happilife:retake-reminder')
+                 ->dailyAt('10:00')
+                 ->withoutOverlapping();
     }
 
     /**

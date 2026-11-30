@@ -17,6 +17,7 @@ use App\Models\RewardPointInstance;
 use App\Models\UserRewardPointRecord;
 use App\Models\AssignPsyToPlan;
 use App\Models\HappibuddyMonthlyReport;
+use App\Models\HappibuddyReportRequest;
 
 use App\BusinessModel\RewardPointToUser;
 
@@ -695,7 +696,17 @@ class AssignPsychologistController extends Controller
             'hardword_asigned'   =>  $request->hardword_asigned ?? "",
             'plan_for_next_session'   =>  $request->plan_for_next_session ?? "",
         ];
-        HappibuddyMonthlyReport::create($data);
+        $report = HappibuddyMonthlyReport::create($data);
+
+        // Close any open admin request asking this psychologist for this user's report.
+        try {
+            HappibuddyReportRequest::pending()
+                ->where('user_id' , $request->user_id)
+                ->where('psychologist_id' , $psy->id)
+                ->update(['report_id' => $report->id , 'submitted_at' => now()]);
+        } catch (\Throwable $e) {
+            \Log::error('Closing HappiBUDDY report request failed for user '.$request->user_id.': '.$e->getMessage());
+        }
 
         return response()->json(['status' => 'success' , 'message' => "HappiBUDDY Opinion submit successfully."]);
 

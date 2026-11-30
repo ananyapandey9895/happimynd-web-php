@@ -22,4 +22,12 @@ class HappibuddyMonthlyReport extends Model
         'plan_for_next_session',
     ];
 
+    public function user(){
+        return $this->belongsTo(User::class);
+    }
+
+    public function psychologist(){
+        return $this->belongsTo(Psychologist::class);
+    }
+
 }
