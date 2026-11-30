@@ -28,6 +28,7 @@ use App\Http\Controllers\api\v1\ScoreController;
 use App\Http\Controllers\api\v1\ChatBot\ChatBotController;
 use App\Http\Controllers\api\v1\ChatBot\ChatBotAssessmentController;
 use App\Http\Controllers\api\v1\WebsiteController;
+use App\Http\Controllers\api\v1\SsoController;
 
 /*
 |--------------------------------------------------------------------------
@@ -87,6 +88,8 @@ Route::group(['prefix' => 'v1',  'namespace' => 'api\v1'], function () {
 
     Route::get('on-off-status', [UserAuthenticationController::class, 'onOffStatus']);
 
+    Route::match(['GET' , 'POST'],'payment-gateway-path', [UserAuthenticationController::class, 'paymentGatewayPath']);
+
     Route::match(['GET' , 'POST'],'onboarding', [UserAuthenticationController::class,'onBoarding']);
     Route::match(['GET' , 'POST'],'organizer-list', [UserAuthenticationController::class,'organizerList']);
     Route::match(['GET' , 'POST'],'user-profile', [UserAuthenticationController::class,'userProfile']);
@@ -106,6 +109,9 @@ Route::group(['prefix' => 'v1',  'namespace' => 'api\v1'], function () {
     Route::match(['GET' , 'POST'],'send-login-otp', [UserAuthenticationController::class,'sendLoginOtp']);
     Route::match(['GET' , 'POST'],'verify-login-otp', [UserAuthenticationController::class,'verifyLoginOtp']);
     Route::match(['GET' , 'POST'],'send-verification-otp', [UserControllerApi::class,'sendVerificationOtp']);
+
+    // Quizzard / Games Hub SSO: server-to-server code exchange (config/sso.php)
+    Route::post('sso/exchange', [SsoController::class, 'exchange']);
 
 
 
@@ -133,6 +139,9 @@ Route::group(['prefix' => 'v1',  'namespace' => 'api\v1'], function () {
 
     Route::group(['middleware' => 'auth:api'], function () {
         Route::match(['GET' , 'POST'],'check', [UserAuthenticationController::class,'check']);
+
+        // Quizzard / Games Hub SSO: one-time code for the logged-in website user
+        Route::post('sso/code', [SsoController::class, 'code']);
 
         //Website (React frontend) user dashboard
         Route::get('website/dashboard', [WebsiteController::class, 'dashboard'])->name('api.website.dashboard');
@@ -165,6 +174,7 @@ Route::group(['prefix' => 'v1',  'namespace' => 'api\v1'], function () {
         //Assessment
         Route::match(['GET' , 'POST'],'start-assessment', [UserAuthenticationController::class,'startAssessment']);
         Route::match(['GET' , 'POST'],'checkifany', [UserAuthenticationController::class,'checkIfAnyAssessmentCompleted']);
+        Route::match(['GET' , 'POST'],'happilife-progress', [UserAuthenticationController::class,'happiLifeProgress']);
         Route::match(['GET' , 'POST'],'save-option', [UserAuthenticationController::class,'saveOption']);
         Route::match(['GET' , 'POST'],'complete-assessment', [UserAuthenticationController::class,'completeAssessment']);
         Route::match(['GET' , 'POST'],'view-report', [UserAuthenticationController::class,'viewReport']);
@@ -178,6 +188,8 @@ Route::group(['prefix' => 'v1',  'namespace' => 'api\v1'], function () {
         Route::match(['GET' , 'POST'],'user-mood', [UserAuthenticationController::class,'userMood']);
 
         Route::match(['GET' , 'POST'],'total-reward-points-user', [UserAuthenticationController::class,'totalRewardPointsUser']);
+        Route::post('earn-reward-points', [UserAuthenticationController::class,'earnRewardPoints']);
+        Route::match(['GET' , 'POST'],'reward-redeem-options', [UserAuthenticationController::class,'rewardRedeemOptions']);
 
 
         //Payment

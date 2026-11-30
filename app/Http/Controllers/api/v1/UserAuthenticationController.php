@@ -27,10 +27,13 @@ use App\Models\UserMood;
 use App\Models\MoodMeterEmoji;
 use App\Models\RewardPointInstance;
 use App\Models\UserRewardPointRecord;
+use App\Models\HappilifeReminder;
 
 
 
 use App\Services\OTPService;
+use App\Models\SsoAdminNumber;
+use Illuminate\Support\Facades\RateLimiter;
 
 
 
@@ -268,11 +271,9 @@ class UserAuthenticationController extends Controller
                 $check_referral_code_valid = User::where('refer_code',$referral_code)->first();
                 if($check_referral_code_valid){
                     $formData['from_refer_code'] =  $referral_code;
-                    $reward_points = RewardPointInstance::where('action_performed' , 'When share app')->first();
-                    $points_to_be_added_to_user = $reward_points->points_to_be_given;
                     $user_id = $check_referral_code_valid->id;
                     $task_performed = 'Friend download from referral';
-                    $this->rewardPointToUser()->addRewardToUser($user_id , $points_to_be_added_to_user , $task_performed);
+                    $this->rewardPointToUser()->awardByKey($user_id, 'app_shared', $task_performed);
                     
                     // $reward_data = [
                     //     'user_id' => $check_referral_code_valid->id,
@@ -606,11 +607,9 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
             }else{
 
                 if($user->email == null){
-                    $reward_points = RewardPointInstance::where('action_performed' , 'When gives email ID')->first();
-                    $points_to_be_added_to_user = $reward_points->points_to_be_given;
                     $user_id = $user->id;
                     $task_performed = 'Gives email ID';
-                    $this->rewardPointToUser()->addRewardToUser($user_id , $points_to_be_added_to_user , $task_performed);
+                    $this->rewardPointToUser()->awardByKey($user_id, 'email_added', $task_performed);
 
                     // $reward_data = [
                     //     'user_id' => $user->id,
@@ -631,11 +630,9 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
             }else{
 
                 if($user->mobile == null){
-                    $reward_points = RewardPointInstance::where('action_performed' , 'When gives phone number')->first();
-                    $points_to_be_added_to_user = $reward_points->points_to_be_given;
                     $user_id = $user->id;
                     $task_performed = 'Gives phone number';
-                    $this->rewardPointToUser()->addRewardToUser($user_id , $points_to_be_added_to_user , $task_performed);
+                    $this->rewardPointToUser()->awardByKey($user_id, 'phone_added', $task_performed);
 
                     // $reward_data = [
                     //     'user_id' => $user->id,
@@ -699,11 +696,9 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
         }else{
 
             if($user->email == null){
-                $reward_points = RewardPointInstance::where('action_performed' , 'When gives email ID')->first();
-                $points_to_be_added_to_user = $reward_points->points_to_be_given;
                 $user_id = $user->id;
                 $task_performed = 'Gives email ID';
-                $this->rewardPointToUser()->addRewardToUser($user_id , $points_to_be_added_to_user , $task_performed);
+                $this->rewardPointToUser()->awardByKey($user_id, 'email_added', $task_performed);
 
             }
 
@@ -801,13 +796,62 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
             );
 
             $additional_data = ['perPage' => $this->assessmentService->questionsPerPage, 'answered' => $this->assessmentService->answeredQuestionsCount, 'total' => $this->assessmentService->totalQuestionsCount, 'current_page' => $this->assessmentService->getPageNumber()];
-            
+
+            // Resume context so clients can tell the user how far they got
+            // ("42 of 115 answered, 36%") instead of silently showing the
+            // remaining questions. Additive fields — older clients ignore them.
+            $answeredCount = (int) $this->assessmentService->answeredQuestionsCount;
+            $totalCount = (int) $this->assessmentService->totalQuestionsCount;
+            $lastAnsweredAt = AssessmentAnswer::where('assessment_id', $assessmentId)->max('updated_at');
+            $startedAt = $assessment->started_at ?? $assessment->created_at;
+            $additional_data['assessment_id'] = $assessmentId;
+            $additional_data['progress_percent'] = $totalCount > 0 ? min(99, (int) floor(min($answeredCount, $totalCount) / $totalCount * 100)) : 0;
+            $additional_data['remaining'] = max(0, $totalCount - $answeredCount);
+            $additional_data['next_question_number'] = min($answeredCount + 1, max($totalCount, 1));
+            $additional_data['started_at'] = $startedAt ? Carbon::parse($startedAt)->toIso8601String() : null;
+            $additional_data['last_answered_at'] = $lastAnsweredAt ? Carbon::parse($lastAnsweredAt)->toIso8601String() : null;
+            $additional_data['is_resumed'] = $answeredCount > 0;
+
             return response()->json(['status' => 'success' , 'message' => 'Questions get sucessfully.' , 'questions' => $data , 'overview' => $additional_data]);
         }
         return response()->json(['status' => 'success' , 'message' => 'Invalid assessment']);
     }
 
 
+
+    /**
+     * Read-only HappiLIFE progress for dashboards and resume prompts.
+     * Unlike start-assessment it never opens a new attempt or changes data.
+     */
+    public function happiLifeProgress(Request $request){
+        $user = auth('user')->user();
+
+        $completedCount = Assessment::where('user_id', $user->id)->whereNotNull('ended_at')->count();
+        $incomplete = Assessment::where('user_id', $user->id)->whereNull('ended_at')->orderBy('id', 'desc')->first();
+
+        $progress = null;
+        if ($incomplete) {
+            try {
+                $progress = (new AssessmentService)->progressSnapshot($incomplete->id);
+            } catch (\Throwable $e) {
+                \Log::warning('happilife-progress failed for assessment '.$incomplete->id.': '.$e->getMessage());
+            }
+        }
+
+        $lastReminder = $incomplete
+            ? HappilifeReminder::where('assessment_id', $incomplete->id)->latest()->first()
+            : null;
+
+        return response()->json([
+            'status' => 'success',
+            'in_progress' => $progress !== null,
+            'completed_count' => $completedCount,
+            'max_attempts' => 6,
+            'max_attempts_reached' => $completedCount >= 6,
+            'progress' => $progress,
+            'last_reminder_at' => $lastReminder ? $lastReminder->created_at->toIso8601String() : null,
+        ]);
+    }
 
     public function saveOption(Request $request){
         // return auth::user();
@@ -853,11 +897,9 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
         // Only add reward points if there's no incomplete assessment
         // This prevents creating a new assessment right after completion
         if (!$hasIncompleteAssessment) {
-            $reward_points = RewardPointInstance::where('action_performed', 'When HappiLIFE Assessment is taken up')->first();
-            $points_to_be_added_to_user = $reward_points->points_to_be_given;
             $user_id = $user->id;
             $task_performed = 'Complete HappiLIFE screening';
-            $this->rewardPointToUser()->addRewardToUser($user_id, $points_to_be_added_to_user, $task_performed);
+            $this->rewardPointToUser()->awardByKey($user_id, 'happilife_completed', $task_performed);
         }
 
         return response()->json(['status' => 'success', "message" => "Screening has been completed successfully."]);
@@ -1041,7 +1083,23 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
 
         $mobile = $request->mobile;
         $country_code = $request->country_code;
-        $otp = rand(111111, 999999);
+
+        // At most N OTP SMS per number per hour (config/sso.php): stops SMS
+        // pumping now that the website, Quizzard and the Games Hub all use this.
+        $normalizedMobile = SsoAdminNumber::normalize($mobile);
+        $sendKey = 'otp-send:' . $normalizedMobile;
+        if (RateLimiter::tooManyAttempts($sendKey, (int) config('sso.otp_sends_per_hour', 10))) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($sendKey) / 60));
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Too many OTP requests for this number. Please try again in ' . $minutes . ' min.',
+            ], 429);
+        }
+        RateLimiter::hit($sendKey, 3600);
+        // A fresh OTP gets a fresh set of tries.
+        RateLimiter::clear('otp-verify:' . $normalizedMobile);
+
+        $otp = random_int(111111, 999999);
 
         MobileOtp::updateOrCreate(
             ['mobile' => $mobile],
@@ -1089,6 +1147,13 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
             return response()->json(["message" => $validator->errors()->first()], 400);
         }
 
+        // After N wrong tries the OTP is dead, so 6 digits can't be brute-forced.
+        $verifyKey = 'otp-verify:' . SsoAdminNumber::normalize($request->mobile);
+        $maxWrong = (int) config('sso.otp_max_wrong_attempts', 5);
+        if (RateLimiter::tooManyAttempts($verifyKey, $maxWrong)) {
+            return response()->json(['status' => 'error', 'message' => 'Too many wrong attempts. Please request a new OTP.']);
+        }
+
         $mobileOtp = MobileOtp::where('mobile', $request->mobile)
             ->where('otp', $request->otp)
             ->whereNull('verified_at')
@@ -1096,8 +1161,15 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
             ->first();
 
         if (!$mobileOtp) {
+            RateLimiter::hit($verifyKey, 900);
+            if (RateLimiter::tooManyAttempts($verifyKey, $maxWrong)) {
+                MobileOtp::where('mobile', $request->mobile)->whereNull('verified_at')
+                    ->update(['expires_at' => Carbon::now()->subSecond()]);
+                return response()->json(['status' => 'error', 'message' => 'Too many wrong attempts. Please request a new OTP.']);
+            }
             return response()->json(['status' => 'error', 'message' => 'Invalid OTP or OTP has expired.']);
         }
+        RateLimiter::clear($verifyKey);
 
         $payload = json_encode([
             'mobile' => $request->mobile,
@@ -1534,11 +1606,9 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
 
         $is_already_gave_feedback = Feedback::where('user_id' , $user->id)->first();
         if(!$is_already_gave_feedback){
-            $reward_points = RewardPointInstance::where('action_performed' , 'When feedback is shared')->first();
-            $points_to_be_added_to_user = $reward_points->points_to_be_given;
             $user_id = $user->id;
             $task_performed = 'feedback is shared';
-            $this->rewardPointToUser()->addRewardToUser($user_id , $points_to_be_added_to_user , $task_performed);
+            $this->rewardPointToUser()->awardByKey($user_id, 'feedback_shared', $task_performed);
 
             // $reward_data = [
             //     'user_id' => $user->id,
@@ -1631,11 +1701,9 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
         UserMood::create($data);
 
 
-        $reward_points = RewardPointInstance::where('action_performed' , 'When punch in Mood in Mood O meter')->first();
-        $points_to_be_added_to_user = $reward_points->points_to_be_given;
         $user_id = $user->id;
         $task_performed = 'Punch in mood O meter';
-        $this->rewardPointToUser()->addRewardToUser($user_id , $points_to_be_added_to_user , $task_performed);
+        $this->rewardPointToUser()->awardByKey($user_id, 'mood_meter', $task_performed);
 
         // $reward_data = [
         //     'user_id' => $user->id,
@@ -1685,13 +1753,83 @@ Help us keep you safe. Tell us if you signed in from another device😵🤯😨 
 
 
     public function rewardInstancesList(Request $request){
-        $list = RewardPointInstance::get();
+        // switched-off and 0-point rewards are hidden from the app's "how to earn" list
+        $list = RewardPointInstance::where('is_active', true)->where('points_to_be_given', '>', 0)->orderBy('id')->get();
         return response()->json(['status' => 'success' , 'message' => 'Reward instance get successfully.' , 'list' => $list]);
+    }
+
+    /**
+     * What the user can redeem reward points for (edited in Admin > Engagement > Redeem Options).
+     * Live options only (switched on, inside their dates), in the admin's display order.
+     * can_redeem / points_short compare with the user's current total; redeeming comes later.
+     */
+    public function rewardRedeemOptions(Request $request){
+        $user = Auth::user();
+        $total = (int) UserRewardPointRecord::where('user_id', $user->id)->sum('points_earned');
+
+        $options = \App\Models\RewardRedeemOption::available()->ordered()->get()
+            ->map(function ($o) use ($total) {
+                $inStock = $o->stock === null || $o->stock > 0;
+                return [
+                    'id' => $o->id,
+                    'title' => $o->title,
+                    'description' => $o->description,
+                    'category' => $o->category,
+                    'category_label' => $o->categoryLabel(),
+                    'points_required' => $o->points_required,
+                    'reward_value' => $o->reward_value,
+                    'image' => $o->image,
+                    'stock' => $o->stock,
+                    'in_stock' => $inStock,
+                    'max_per_user' => $o->max_per_user,
+                    'valid_from' => optional($o->valid_from)->toDateString(),
+                    'valid_until' => optional($o->valid_until)->toDateString(),
+                    'terms' => $o->terms,
+                    'can_redeem' => $inStock && $total >= $o->points_required,
+                    'points_short' => max(0, $o->points_required - $total),
+                ];
+            })->values();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Reward redeem options get successfully.',
+            'total_reward_points' => $total,
+            'list' => $options,
+        ]);
+    }
+
+    /**
+     * An app / website / service reports that the user did something worth points.
+     * Only rewards an admin marked "Reported by app" can be claimed here, and each
+     * is limited by its frequency (once a day / only once), so points cannot be farmed.
+     * POST key=<reward key>
+     */
+    public function earnRewardPoints(Request $request){
+        $key = (string) $request->input('key');
+        $reward = $key !== '' ? RewardPointInstance::findByKey($key) : null;
+        if (!$reward || !$reward->is_active || $reward->awarded_by !== RewardPointInstance::BY_APP) {
+            return response()->json(['status' => 'error', 'message' => 'This reward is not available.'], 404);
+        }
+
+        $user = Auth::user();
+        $points = $this->rewardPointToUser()->awardByKey($user->id, $reward->key);
+        $total = UserRewardPointRecord::where('user_id', $user->id)->sum('points_earned');
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $points > 0 ? 'Reward points added.' : 'No points added (already earned or 0 points).',
+            'points_earned' => $points,
+            'total_reward_points' => $total,
+        ]);
     }
 
 
     public function onOffStatus(){
         return response()->json(['status' => 'success' , 'is_open' => 1]);
+    }
+
+    public function paymentGatewayPath(){
+        return response()->json(['status' => 'success' , 'payment_gateway_path' => 0]);
     }
 
 

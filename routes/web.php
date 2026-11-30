@@ -29,6 +29,9 @@ use App\Models\User;
 use App\Models\UserProfile;
 use Twilio\Rest\Messaging\V1\CampaignContext;
 use App\Http\Controllers\AssessmentController;
+use App\Http\Controllers\HappiLifeReminderController;
+use App\Http\Controllers\RewardRedeemOptionController;
+use App\Http\Controllers\SsoAdminNumberController;
 use App\Http\Controllers\CouponController;
 use App\Http\Controllers\CodeExpirySettingsController;
 use App\Http\Controllers\PromptController;
@@ -292,6 +295,8 @@ Route::prefix('admin')->name('admin.')->middleware(['jwt.verify:admin'])->group(
         Route::match(['GET' , 'POST'],'happitalk-booking-by-username', [HappitalkController::class, 'happitalkBookingListByUsername'])->name('happitalkBookingListByUsername');
 
 
+        Route::get('happitalk-upcoming-sessions', [HappitalkController::class, 'upcomingSessions'])->name('happitalkUpcomingSessions');
+        Route::post('happitalk-session-notify/{id}', [HappitalkController::class, 'notifySession'])->name('happitalkSessionNotify');
         Route::match(['GET' , 'POST'],'session-list-based-on-booking-id/{booking_id}', [HappitalkController::class, 'sessionListBasedOnBookingId'])->name('sessionListBasedOnBookingId');
 
         Route::match(['GET' , 'POST'],'talk-notes-detail/{id}', [HappitalkController::class, 'talkNotesDetail'])->name('talkNotesDetail');
@@ -433,7 +438,26 @@ Route::prefix('admin')->name('admin.')->middleware(['jwt.verify:admin'])->group(
 
     Route::get('/list/reward-points-instance', [AdminController::class, 'getRewardPointsInstanceList'])->name('getRewardPointsInstanceList');
     Route::match(['GET' , 'POST'] , '/list/edit-reward-points/{id}', [AdminController::class, 'getEditRewardPointsList'])->name('getEditRewardPointsList');
+    Route::match(['GET' , 'POST'] , '/list/add-reward-points', [AdminController::class, 'addRewardPoints'])->name('addRewardPoints');
 
+    // What users can redeem reward points for (listed to the app by /api/v1/reward-redeem-options)
+    Route::get('/reward-redeem-options', [RewardRedeemOptionController::class, 'index'])->name('rewardRedeemOptions');
+    Route::get('/reward-redeem-options/add', [RewardRedeemOptionController::class, 'create'])->name('rewardRedeemOptions.create');
+    Route::post('/reward-redeem-options/add', [RewardRedeemOptionController::class, 'store'])->name('rewardRedeemOptions.store');
+    Route::get('/reward-redeem-options/{id}/edit', [RewardRedeemOptionController::class, 'edit'])->name('rewardRedeemOptions.edit');
+    Route::post('/reward-redeem-options/{id}/edit', [RewardRedeemOptionController::class, 'update'])->name('rewardRedeemOptions.update');
+    Route::post('/reward-redeem-options/{id}/toggle', [RewardRedeemOptionController::class, 'toggle'])->name('rewardRedeemOptions.toggle');
+    Route::post('/reward-redeem-options/{id}/delete', [RewardRedeemOptionController::class, 'destroy'])->name('rewardRedeemOptions.delete');
+
+
+    // Mobile numbers with admin rights in Quizzard / the Games Hub (HappiMynd SSO)
+    Route::get('/app-admin-numbers', [SsoAdminNumberController::class, 'index'])->name('ssoAdminNumbers');
+    Route::get('/app-admin-numbers/add', [SsoAdminNumberController::class, 'create'])->name('ssoAdminNumbers.create');
+    Route::post('/app-admin-numbers/add', [SsoAdminNumberController::class, 'store'])->name('ssoAdminNumbers.store');
+    Route::get('/app-admin-numbers/{id}/edit', [SsoAdminNumberController::class, 'edit'])->name('ssoAdminNumbers.edit');
+    Route::post('/app-admin-numbers/{id}/edit', [SsoAdminNumberController::class, 'update'])->name('ssoAdminNumbers.update');
+    Route::post('/app-admin-numbers/{id}/toggle', [SsoAdminNumberController::class, 'toggle'])->name('ssoAdminNumbers.toggle');
+    Route::post('/app-admin-numbers/{id}/delete', [SsoAdminNumberController::class, 'destroy'])->name('ssoAdminNumbers.delete');
 
     Route::get('/list/admins', [AdminController::class, 'getAdminList'])->name('adminListView');
     Route::get('/edit/{id}', [AdminController::class, 'editAdminView'])->name('editAdminView');
@@ -479,6 +503,10 @@ Route::prefix('admin')->name('admin.')->middleware(['jwt.verify:admin'])->group(
 
     Route::get('assesmentList/', [AdminController::class, 'assesmentList'])->name('assesmentList');
     Route::match(['GET' , 'POST'],'assesmentListByUsername/', [AdminController::class, 'assesmentListByUsername'])->name('assesmentListByUsername');
+
+    // HappiLIFE: unfinished attempts + manual "finish your check in" reminders
+    Route::get('happilife-reminders', [HappiLifeReminderController::class, 'index'])->name('happilifeReminders');
+    Route::post('happilife-reminders/send', [HappiLifeReminderController::class, 'send'])->name('happilifeReminders.send');
 
 
     Route::get('deleteAssessment/{assessment_id}', [AdminController::class, 'deleteAssessment'])->name('deleteAssessment');

@@ -34,6 +34,11 @@ class Kernel extends ConsoleKernel
         $schedule->command('happilife:retake-reminder')
                  ->dailyAt('10:00')
                  ->withoutOverlapping();
+
+        // Nudge users with an unfinished HappiLIFE attempt (see config/happilife.php)
+        $schedule->command('happilife:send-reminders')
+                 ->dailyAt(config('happilife.reminder_time', '11:00'))
+                 ->withoutOverlapping();
     }
 
     /**
